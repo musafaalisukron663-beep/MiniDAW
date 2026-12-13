@@ -157,3 +157,58 @@ class ClipPlayer(private val clip: AudioClip) {
         playing = false
     }
 }
+
+/** Perkiraan BPM lagu (0 kalau gagal). Panggil dari thread background. */
+fun detectBpm(clip: AudioClip): Int {
+    val ch = clip.channels
+    val frames = clip.totalFrames
+    val hop = 512
+    val fps = clip.sampleRate.toDouble() / hop
+    val startFrame = (frames * 0.2).toInt()
+    val endFrame = min(frames, startFrame + clip.sampleRate * 90)
+    val n = (endFrame - startFrame) / hop
+    if (n < 300) return 0
+
+    // 1) energi per potongan kecil
+    val env = DoubleArray(n)
+    for (i in 0 until n) {
+        var sum = 0.0
+        for (k in 0 until hop) {
+            val base = (startFrame + i * hop + k) * ch
+            var m = 0.0
+            for (c in 0 until ch) m += clip.pcm[base + c]
+            m /= ch * 32768.0
+            sum += m * m
+        }
+        env[i] = Math.sqrt(sum / hop)
+    }
+
+    // 2) deteksi "pukulan" (kenaikan energi)
+    val onset = DoubleArray(n)
+    for (i in 1 until n) onset[i] = max(0.0, env[i] - env[i - 1])
+    val mean = onset.average()
+    for (i in onset.indices) onset[i] -= mean
+
+    // 3) cari jarak pukulan yang paling sering berulang (autokorelasi)
+    var bestScore = Double.NEGATIVE_INFINITY
+    var bestBpm = 0.0
+    var b = 70.0
+    while (b <= 180.0) {
+        val lag = 60.0 * fps / b
+        val l0 = lag.toInt()
+        val frac = lag - l0
+        var s = 0.0
+        for (i in 0 until n - l0 - 1) {
+            s += onset[i] * (onset[i + l0] * (1 - frac) + onset[i + l0 + 1] * frac)
+        }
+        val octaves = Math.log(b / 120.0) / Math.log(2.0) / 0.8
+        val prior = Math.exp(-0.5 * octaves * octaves)
+        val score = s / (n - l0) * prior
+        if (score > bestScore) {
+            bestScore = score
+            bestBpm = b
+        }
+        b += 0.5
+    }
+    return Math.round(bestBpm).toInt()
+}
