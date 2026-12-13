@@ -47,6 +47,9 @@ class MainActivity : Activity() {
     private var songBpm = 0
     private var userSeeking = false
     private var lastDrawn = -2
+    private var original: AudioClip? = null
+    private var vocalClip: AudioClip? = null
+    private var instClip: AudioClip? = null
 
     private lateinit var playBtn: Button
     private lateinit var songBtn: Button
@@ -57,6 +60,7 @@ class MainActivity : Activity() {
     private lateinit var bpmLabel: TextView
     private lateinit var speedBar: SeekBar
     private lateinit var speedLabel: TextView
+    private lateinit var modeLabel: TextView
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -229,6 +233,18 @@ class MainActivity : Activity() {
         bpmRow.addView(makeButton("×2", Color.parseColor("#455A64")) { adjustSongBpm(2.0) })
         songCard.addView(bpmRow, params(matchP, wrapP, top = 10))
 
+        modeLabel = makeText("Sumber: Asli", 13f)
+        songCard.addView(modeLabel, params(matchP, wrapP, top = 12))
+        songCard.addView(
+            makeButton("Pisahin vokal", Color.parseColor("#AD1457")) { separateVocal() },
+            params(matchP, wrapP, top = 4)
+        )
+        val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        modeRow.addView(makeButton("Asli", Color.parseColor("#37474F")) { switchMode(0) }, params(0, wrapP, 1f))
+        modeRow.addView(makeButton("Acapella", Color.parseColor("#37474F")) { switchMode(1) }, params(0, wrapP, 1f))
+        modeRow.addView(makeButton("Instrumental", Color.parseColor("#37474F")) { switchMode(2) }, params(0, wrapP, 1f))
+        songCard.addView(modeRow, params(matchP, wrapP, top = 4))
+
         val syncRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         syncRow.addView(
             makeButton("Beat ikut lagu", Color.parseColor("#6A1B9A")) { beatFollowSong() },
@@ -348,6 +364,57 @@ class MainActivity : Activity() {
         if (target < 0.5f || target > 1.5f) toast("Kecepatan dibatasi 0.5x sampai 1.5x")
     }
 
+    private fun separateVocal() {
+        val clip = original
+        if (clip == null) {
+            toast("Import lagu dulu")
+            return
+        }
+        if (clip.channels != 2) {
+            toast("Lagu harus stereo")
+            return
+        }
+        modeLabel.text = "Memisahkan vokal..."
+        Thread {
+            try {
+                val res = splitVocal(clip) { pct ->
+                    runOnUiThread { modeLabel.text = "Memisahkan vokal... $pct%" }
+                }
+                runOnUiThread {
+                    if (original === clip) {
+                        vocalClip = res.vocal
+                        instClip = res.instrumental
+                        modeLabel.text = "Selesai. Pilih sumber: Asli / Acapella / Instrumental"
+                    }
+                }
+            } catch (e: Throwable) {
+                runOnUiThread { modeLabel.text = "Gagal pisahin: ${e.message}" }
+            }
+        }.start()
+    }
+
+    private fun switchMode(m: Int) {
+        val clip = when (m) {
+            0 -> original
+            1 -> vocalClip
+            else -> instClip
+        }
+        if (clip == null) {
+            toast(if (original == null) "Import lagu dulu" else "Pisahin vokal dulu")
+            return
+        }
+        val old = player
+        val wasPlaying = old != null && old.playing
+        old?.pause()
+        val pos = old?.posFrames ?: 0
+        val np = ClipPlayer(clip)
+        np.speed = speed
+        np.seekTo(pos)
+        player = np
+        modeLabel.text = "Sumber: " + listOf("Asli", "Acapella", "Instrumental")[m]
+        if (wasPlaying) np.play()
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -361,6 +428,10 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     player?.pause()
                     player = ClipPlayer(clip).also { it.speed = speed }
+                    original = clip
+                    vocalClip = null
+                    instClip = null
+                    modeLabel.text = "Sumber: Asli"
                     songBpm = 0
                     updateSongBpmLabel()
                     songLabel.text = "Siap: ${clip.seconds} detik. Menghitung BPM..."
