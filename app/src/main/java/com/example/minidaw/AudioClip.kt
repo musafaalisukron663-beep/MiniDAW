@@ -212,3 +212,79 @@ fun detectBpm(clip: AudioClip): Int {
     }
     return Math.round(bestBpm).toInt()
 }
+
+// ---------------------------------------------------------------
+// Pemisah vokal kasar (tanpa AI): ambil bagian TENGAH stereo di
+// rentang suara manusia (150 Hz - 6 kHz). Bass & kick tetap ada
+// di instrumental.
+// ---------------------------------------------------------------
+
+class SplitResult(val vocal: AudioClip, val instrumental: AudioClip)
+
+class Biquad(
+    private val b0: Double, private val b1: Double, private val b2: Double,
+    private val a1: Double, private val a2: Double
+) {
+    private var x1 = 0.0
+    private var x2 = 0.0
+    private var y1 = 0.0
+    private var y2 = 0.0
+
+    fun process(x: Double): Double {
+        val y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+        x2 = x1; x1 = x
+        y2 = y1; y1 = y
+        return y
+    }
+
+    companion object {
+        fun lowpass(f: Double, sr: Int): Biquad {
+            val w0 = 2 * Math.PI * f / sr
+            val c = Math.cos(w0)
+            val alpha = Math.sin(w0) / (2 * 0.7071)
+            val a0 = 1 + alpha
+            return Biquad(
+                (1 - c) / 2 / a0, (1 - c) / a0, (1 - c) / 2 / a0,
+                -2 * c / a0, (1 - alpha) / a0
+            )
+        }
+
+        fun highpass(f: Double, sr: Int): Biquad {
+            val w0 = 2 * Math.PI * f / sr
+            val c = Math.cos(w0)
+            val alpha = Math.sin(w0) / (2 * 0.7071)
+            val a0 = 1 + alpha
+            return Biquad(
+                (1 + c) / 2 / a0, -(1 + c) / a0, (1 + c) / 2 / a0,
+                -2 * c / a0, (1 - alpha) / a0
+            )
+        }
+    }
+}
+
+private fun toShort(v: Double): Short =
+    v.coerceIn(-32768.0, 32767.0).toInt().toShort()
+
+/** Harus stereo. Panggil dari thread background. */
+fun splitVocal(clip: AudioClip, onProgress: (Int) -> Unit = {}): SplitResult {
+    require(clip.channels == 2) { "Lagu harus stereo" }
+    val sr = clip.sampleRate
+    val frames = clip.totalFrames
+    val hp = listOf(Biquad.highpass(150.0, sr), Biquad.highpass(150.0, sr))
+    val lp = listOf(Biquad.lowpass(6000.0, sr), Biquad.lowpass(6000.0, sr))
+
+    val vocal = ShortArray(frames)
+    val inst = ShortArray(frames * 2)
+    for (i in 0 until frames) {
+        val l = clip.pcm[2 * i].toDouble()
+        val r = clip.pcm[2 * i + 1].toDouble()
+        var v = (l + r) * 0.5
+        for (f in hp) v = f.process(v)
+        for (f in lp) v = f.process(v)
+        vocal[i] = toShort(v)
+        inst[2 * i] = toShort(l - v)
+        inst[2 * i + 1] = toShort(r - v)
+        if (i % 500_000 == 0) onProgress((i.toLong() * 100 / frames).toInt())
+    }
+    return SplitResult(AudioClip(vocal, sr, 1), AudioClip(inst, sr, 2))
+}
