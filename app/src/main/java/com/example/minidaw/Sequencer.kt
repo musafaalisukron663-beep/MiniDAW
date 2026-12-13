@@ -15,6 +15,29 @@ const val STEPS = 16
 
 /** Suara drum dibuat dari nol (sintesis), jadi nggak butuh file sample. */
 object DrumSynth {
+    fun openHat(): FloatArray = FloatArray((SR * 0.3).toInt()) { i ->
+        val t = i.toDouble() / SR
+        ((Random.nextFloat() * 2 - 1) * exp(-t * 12)).toFloat() * 0.4f
+    }
+
+    fun tom(): FloatArray {
+        var phase = 0.0
+        return FloatArray((SR * 0.3).toInt()) { i ->
+            val t = i.toDouble() / SR
+            phase += 2 * PI * (110 + 60 * exp(-t * 20)) / SR
+            (sin(phase) * exp(-t * 9)).toFloat() * 0.9f
+        }
+    }
+
+    fun bass808(): FloatArray {
+        var phase = 0.0
+        return FloatArray((SR * 0.6).toInt()) { i ->
+            val t = i.toDouble() / SR
+            phase += 2 * PI * (42 + 45 * exp(-t * 28)) / SR
+            (Math.tanh(sin(phase) * 1.6) * exp(-t * 4.5)).toFloat() * 0.9f
+        }
+    }
+
     fun kick(): FloatArray {
         var phase = 0.0
         return FloatArray((SR * 0.35).toInt()) { i ->
@@ -49,6 +72,7 @@ class Sequencer(private val sounds: List<FloatArray>) {
     @Volatile var playing = false
     @Volatile var currentStep = -1
     val pattern = Array(sounds.size) { BooleanArray(STEPS) }
+    val muted = BooleanArray(sounds.size)
     private var thread: Thread? = null
 
     fun start() {
@@ -92,7 +116,7 @@ class Sequencer(private val sounds: List<FloatArray>) {
         while (playing) {
             val stepSamples = (SR * 60.0 / bpm / 4).toInt() // 1 step = 1/16 note
             currentStep = step
-            for (t in pattern.indices) if (pattern[t][step]) voices.add(Voice(sounds[t]))
+            for (t in pattern.indices) if (pattern[t][step] && !muted[t]) voices.add(Voice(sounds[t]))
 
             val mix = FloatArray(stepSamples)
             val iter = voices.iterator()
