@@ -3,6 +3,7 @@
 
     <application
         android:allowBackup="true"
+        android:largeHeap="true"
         android:label="Mini DAW"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <activity
